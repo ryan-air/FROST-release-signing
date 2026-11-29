@@ -26,8 +26,10 @@ def run(key_shares=None, pkg=None) -> dict:
     ui.info("stolen share s₂", ui.short(stolen.secret_share))
 
     ui.step("Does s₂ narrow down the group key? Try 3 random candidate keys")
+    candidates = []
     for _ in range(3):
         cand = random_scalar()
+        candidates.append(ui.short(cand, 64))
         slope = (stolen.secret_share - cand) * pow(2, -1, L) % L  # line through (0,cand),(2,s2)
         ui.info("candidate key", f"{ui.short(cand)}  consistent (slope {ui.short(slope, 8)})")
     ui.note("Every key is equally consistent: the share carries zero information.")
@@ -47,7 +49,7 @@ def run(key_shares=None, pkg=None) -> dict:
         ui.good("Forgery REJECTED: one share is below the 2-of-3 threshold")
     else:
         ui.bad("Forgery accepted (this should never happen)")
-    return {"forgery_valid": ok}
+    return {"forgery_valid": ok, "stolen_share": ui.short(stolen.secret_share, 64), "candidates": candidates}
 
 
 if __name__ == "__main__":

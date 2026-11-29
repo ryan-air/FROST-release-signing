@@ -30,7 +30,8 @@ def run(key_shares=None, pkg=None) -> dict:
 
     ui.step("Without per-share checks: the signature is just invalid, and nobody knows why")
     sig = aggregate(cm, msg, {1: z1, 3: z3_bad}, pkg, verify_shares=False)
-    ui.info("signature valid?", str(verify(pkg.group_public_key, msg, sig)))
+    valid_unchecked = verify(pkg.group_public_key, msg, sig)
+    ui.info("signature valid?", str(valid_unchecked))
 
     ui.step("With FROST share verification")
     culprit = None
@@ -39,7 +40,7 @@ def run(key_shares=None, pkg=None) -> dict:
     except InvalidSignatureShare as e:
         culprit = e.identifier
         ui.good(f"Coordinator rejected the share and identified maintainer {culprit}")
-    return {"culprit": culprit}
+    return {"culprit": culprit, "valid_without_checks": valid_unchecked, "bad_share": ui.short(z3_bad, 64)}
 
 
 if __name__ == "__main__":

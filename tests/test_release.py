@@ -28,7 +28,9 @@ def test_manifest_root_changes_with_any_file(tmp_path):
 
 
 def test_tampered_release_detected():
-    assert tampered_release.run() == {"before": True, "after": False}
+    r = tampered_release.run()
+    assert (r["before"], r["after"], r["changed"]) == (True, False, ["bin/myapp.py"])
+    assert r["root"] != r["new_root"]
 
 
 def test_dkg_channel_roundtrip_and_wrong_recipient_fails():

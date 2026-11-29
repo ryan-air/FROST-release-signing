@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from demo import ui
 from frost.signing import aggregate, commit, sign
 from release.cli import verify_release
-from release.manifest import build_manifest, manifest_message
+from release.manifest import build_manifest, check_release, manifest_message
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "myapp"
 
@@ -47,8 +47,11 @@ def run(key_shares=None, pkg=None) -> dict:
     target.write_bytes(bytes(data))
     ui.step("Mirror flips ONE byte in bin/myapp.py")
     after = verify_release(rel, manifest, sig, pem)
+    _, changed = check_release(rel, manifest)
+    new_root = build_manifest(rel, "myapp", "1.0")["merkle_root"]
     shutil.rmtree(work)
-    return {"before": before, "after": after}
+    return {"before": before, "after": after, "changed": changed, "files": list(manifest["files"]),
+            "root": manifest["merkle_root"], "new_root": new_root}
 
 
 if __name__ == "__main__":

@@ -3,7 +3,8 @@ from attacks import malicious_signer, nonce_reuse, rogue_key, single_share
 
 def test_nonce_reuse_breaks_schnorr_and_frost_refuses():
     r = nonce_reuse.run()
-    assert r == {"recovered": True, "forgery_valid": True, "frost_refused_reuse": True}
+    assert (r["recovered"], r["forgery_valid"], r["frost_refused_reuse"]) == (True, True, True)
+    assert r["R1"] == r["R2"]
 
 
 def test_single_share_cannot_forge():

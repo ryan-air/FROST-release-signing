@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Threshold Code-Signing with FROST</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2330; --line: #30363d;
+    --text: #e6edf3; --dim: #8b949e; --accent: #58a6ff; --good: #3fb950;
+    --bad: #f85149; --warn: #d29922; --purple: #bc8cff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 17px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; overflow: hidden; }
+
+  header { display: flex; align-items: baseline; gap: 18px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 24px; margin: 0; font-weight: 700; }
+  header .sub { color: var(--dim); font-size: 15px; }
+  header .scene { margin-left: auto; font-size: 18px; color: var(--accent); font-weight: 600; }
+
+  main { display: grid; grid-template-columns: 58fr 42fr; gap: 16px; padding: 16px 24px; min-height: 0; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-height: 0; }
+  .panel h2 { margin: 0 0 8px; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+
+  /* ---- stage ---- */
+  #stage { position: relative; display: grid; grid-template-rows: auto auto 1fr auto; gap: 14px; }
+  #caption { font-size: 20px; font-weight: 600; min-height: 28px; }
+  #caption .tag { font-size: 14px; padding: 2px 8px; border-radius: 6px; background: var(--panel2); color: var(--purple); margin-left: 8px; vertical-align: middle; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card { position: relative; background: var(--panel2); border: 2px solid var(--line); border-radius: 12px; padding: 12px 14px; cursor: pointer;
+    transition: border-color .3s, box-shadow .3s, opacity .3s, transform .2s; user-select: none; }
+  .card:hover { transform: translateY(-2px); }
+  .card .who { font-weight: 700; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+  .card .avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; background: #21262d; }
+  .card .label { color: var(--dim); font-size: 13px; margin-top: 8px; }
+  .card .val { font-family: var(--mono); font-size: 14px; color: var(--text); min-height: 20px; word-break: break-all; }
+  .card .badge { position: absolute; top: -12px; right: 12px; border: 1px solid currentColor; background: var(--bg) !important; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 6px; display: none; }
+  .card.selected { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(88,166,255,.15); }
+  .card.selected .badge.sel { display: block; background: rgba(88,166,255,.2); color: var(--accent); }
+  .card.red { border-color: var(--bad); box-shadow: 0 0 0 4px rgba(248,81,73,.18); }
+  .card.red .badge.evil { display: block; background: rgba(248,81,73,.2); color: var(--bad); }
+  .card.idle { opacity: .45; }
+  .card.pulse { animation: pulse .6s; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 10px rgba(88,166,255,.25); } }
+
+  #coord { justify-self: center; align-self: center; width: 62%; text-align: center; background: var(--panel2); border: 2px dashed var(--line);
+    border-radius: 12px; padding: 12px; transition: border-color .3s; }
+  #coord .who { font-weight: 700; }
+  #coord .note { color: var(--dim); font-size: 13px; }
+  #coord .math { font-family: var(--mono); font-size: 15px; min-height: 22px; margin-top: 6px; color: var(--purple); }
+  #coord.flash-bad { border-color: var(--bad); }
+  #coord.flash-good { border-color: var(--good); }
+
+  #output { background: var(--panel2); border: 2px solid var(--line); border-radius: 12px; padding: 12px 14px; transition: border-color .3s; }
+  #output .row { display: flex; gap: 12px; align-items: baseline; }
+  #output .k { color: var(--dim); font-size: 13px; width: 150px; flex: none; }
+  #output .v { font-family: var(--mono); font-size: 14px; word-break: break-all; }
+  #output.good { border-color: var(--good); }
+  #output.bad { border-color: var(--bad); }
+
+  .chip { position: absolute; z-index: 10; pointer-events: none; font-family: var(--mono); font-size: 13px; font-weight: 600;
+    padding: 4px 9px; border-radius: 999px; background: var(--accent); color: #0d1117; white-space: nowrap;
+    transition: transform .75s cubic-bezier(.5,0,.2,1), opacity .3s; }
+  .chip.purple { background: var(--purple); } .chip.bad { background: var(--bad); color: #fff; } .chip.good { background: var(--good); }
+
+  /* ---- right column ---- */
+  #right { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 16px; min-height: 0; }
+  #chart svg { width: 100%; height: auto; max-height: 30vh; display: block; }
+  #chart .foot { color: var(--dim); font-size: 12px; margin-top: 4px; }
+  #results { overflow-y: auto; }
+  .res { animation: fadein .35s; margin-bottom: 8px; }
+  @keyframes fadein { from { opacity: 0; transform: translateY(6px); } }
+  .res.kv { display: flex; gap: 10px; font-size: 15px; }
+  .res.kv .k { color: var(--dim); width: 170px; flex: none; }
+  .res.kv .v { font-family: var(--mono); font-size: 14px; word-break: break-all; }
+  .res.kv .v.hl { color: var(--warn); font-weight: 700; }
+  .res.step { color: var(--text); font-weight: 600; margin-top: 10px; }
+  .banner { font-size: 19px; font-weight: 700; padding: 10px 14px; border-radius: 10px; margin: 8px 0; animation: pop .4s; }
+  .banner.good { background: rgba(63,185,80,.14); color: var(--good); border: 1px solid rgba(63,185,80,.5); }
+  .banner.bad { background: rgba(248,81,73,.14); color: var(--bad); border: 1px solid rgba(248,81,73,.5); }
+  @keyframes pop { from { transform: scale(.96); opacity: 0; } }
+  .file { font-family: var(--mono); font-size: 14px; padding: 3px 0; }
+  .file.badf { color: var(--bad); font-weight: 700; }
+
+  /* ---- controls ---- */
+  footer { display: flex; gap: 8px; padding: 12px 24px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; align-items: center; }
+  @media (max-width: 1500px) { footer .hint { display: none; } }
+  @media (max-width: 1400px) {
+    body { font-size: 15px; }
+    header { padding: 10px 18px; } header h1 { font-size: 21px; } header .sub { display: none; }
+    main { padding: 12px 18px; gap: 12px; }
+    footer { padding: 10px 18px 12px; gap: 6px; }
+    footer button { font-size: 13px; padding: 8px 9px; }
+    #chart svg { max-height: 24vh; }
+    .res.kv .k { width: 140px; } .banner { font-size: 17px; }
+  }
+  footer button { font: inherit; font-size: 14px; font-weight: 600; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 11px; cursor: pointer; transition: background .2s, border-color .2s; }
+  footer button:hover { border-color: var(--accent); }
+  footer button .n { display: inline-block; width: 22px; height: 22px; border-radius: 6px; background: #21262d; text-align: center; margin-right: 6px; font-size: 13px; line-height: 22px; }
+  footer button.active { border-color: var(--accent); background: rgba(88,166,255,.12); }
+  footer button.done .n { background: var(--good); color: #0d1117; }
+  footer .spacer { flex: 1; }
+  footer .hint { color: var(--dim); font-size: 13px; align-self: center; }
+  body.busy footer button { opacity: .6; cursor: wait; }
+
+  /* ---- scene 1: single-key view ---- */
+  #solo { display: none; grid-row: 2 / 4; flex-direction: column; gap: 14px; justify-content: center; }
+  body.solo #solo { display: flex; }
+  body.solo .cards, body.solo #coord { display: none; }
+  .solo-key { align-self: center; font-size: 22px; font-weight: 700; padding: 14px 22px; border-radius: 14px; background: var(--panel2);
+    border: 2px solid var(--line); transition: all .4s; }
+  .solo-key.leaked { border-color: var(--bad); color: var(--bad); box-shadow: 0 0 0 6px rgba(248,81,73,.15); }
+  .solo-row { display: flex; gap: 14px; align-items: center; justify-content: center; font-size: 18px; animation: fadein .4s; }
+  .solo-row .mono { font-family: var(--mono); font-size: 17px; padding: 6px 12px; border-radius: 8px; background: var(--panel2); }
+  .solo-row .mono.hl { color: var(--warn); outline: 2px solid var(--warn); }
+  .solo-row .mono.badk { color: var(--bad); outline: 2px solid var(--bad); }
+  .solo-eq { text-align: center; font-family: var(--mono); font-size: 22px; color: var(--purple); animation: fadein .4s; }
+</style>
+</head>
+<body>
+<header>
+  <h1>No Single Point of Compromise</h1>
+  <span class="sub">Threshold code-signing with FROST · 2-of-3 maintainers · Ed25519 · RFC 9591</span>
+  <span class="scene" id="sceneLabel">Press 1 to start</span>
+</header>
+
+<main>
+  <section class="panel" id="stage">
+    <div id="caption">Three maintainers. No single private key.</div>
+    <div class="cards" id="cards"></div>
+    <div id="solo"></div>
+    <div id="coord">
+      <div class="who">Coordinator</div>
+      <div class="note">untrusted relay · never holds a secret share</div>
+      <div class="math" id="coordMath"></div>
+    </div>
+    <div id="output"><div class="row"><span class="k">group public key</span><span class="v" id="gpk">not generated yet</span></div>
+      <div class="row"><span class="k">group private key</span><span class="v" style="color:var(--purple)">never assembled anywhere</span></div>
+      <div class="row"><span class="k">last signature</span><span class="v" id="lastSig">none</span></div>
+    </div>
+  </section>
+
+  <section id="right">
+    <div class="panel" id="chart">
+      <h2>Shamir view · the key is the y-intercept</h2>
+      <svg viewBox="0 0 420 250" id="svg" aria-label="Shamir secret sharing illustration"></svg>
+      <div class="foot">Illustration with small numbers. Real shares are 253-bit numbers mod L.</div>
+    </div>
+    <div class="panel" id="results"><h2>What just happened</h2><div id="log"></div></div>
+  </section>
+</main>
+
+<footer id="controls"></footer>
+
+<script>
+const SCENES = [
+  { n: 1, name: "Nonce reuse", run: sceneNonce },
+  { n: 2, name: "Generate key", run: sceneDKG },
+  { n: 3, name: "Sign release", run: sceneSign },
+  { n: 4, name: "Steal laptop", run: sceneStolen },
+  { n: 5, name: "Corrupt maintainer", run: sceneCheater },
+  { n: 6, name: "Rogue key", run: sceneRogue },
+  { n: 7, name: "Tamper download", run: sceneTamper },
+];
+const $ = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const short = (h, n = 16) => (h && h.length > n ? h.slice(0, n) + "…" : h || "");
+let busy = false, current = 0, selected = new Set([1, 3]), haveKey = false;
+
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  return r.json();
+}
+
+/* ---------------- stage helpers ---------------- */
+function buildCards() {
+  $("#cards").innerHTML = [1, 2, 3].map((i) => `
+    <div class="card idle" id="card${i}" data-id="${i}">
+      <span class="badge sel">SIGNER</span><span class="badge evil" id="evil${i}">STOLEN</span>
+      <div class="who"><span class="avatar">${["🧑‍💻", "👩‍💻", "👨‍💻"][i - 1]}</span>Maintainer ${i}</div>
+      <div class="label">key share s${sub(i)}</div><div class="val" id="share${i}">—</div>
+      <div class="label">public commitment</div><div class="val" id="comm${i}">—</div>
+    </div>`).join("");
+  document.querySelectorAll(".card").forEach((c) => c.addEventListener("click", () => {
+    if (busy) return;
+    const id = +c.dataset.id;
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    paintSelection();
+  }));
+}
+const sub = (i) => "₀₁₂₃₄₅₆₇₈₉"[i];
+function paintSelection() { [1, 2, 3].forEach((i) => $("#card" + i).classList.toggle("selected", selected.has(i))); }
+function card(i) { return $("#card" + i); }
+function setEvil(i, text) { const c = card(i); c.classList.add("red"); $("#evil" + i).textContent = text; }
+function clearMarks() {
+  [1, 2, 3].forEach((i) => { const c = card(i); c.classList.remove("red", "selected"); c.classList.toggle("idle", !haveKey); });
+  $("#coord").classList.remove("flash-bad", "flash-good"); $("#coordMath").textContent = "";
+  $("#output").classList.remove("good", "bad");
+}
+function caption(text, tag) { $("#caption").innerHTML = text + (tag ? ` <span class="tag">${tag}</span>` : ""); }
+function pulse(el) { el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse"); }
+
+function center(el) {
+  const s = $("#stage").getBoundingClientRect(), r = el.getBoundingClientRect();
+  return { x: r.left - s.left + r.width / 2, y: r.top - s.top + r.height / 2 };
+}
+async function fly(fromEl, toEl, text, cls = "", ms = 800) {
+  const chip = document.createElement("div");
+  chip.className = "chip " + cls; chip.textContent = text;
+  $("#stage").appendChild(chip);
+  const a = center(fromEl), b = center(toEl);
+  const w = chip.offsetWidth, h = chip.offsetHeight;
+  chip.style.left = a.x - w / 2 + "px"; chip.style.top = a.y - h / 2 + "px";
+  await sleep(20);
+  chip.style.transform = `translate(${b.x - a.x}px, ${b.y - a.y}px)`;
+  await sleep(ms);
+  chip.style.opacity = 0; setTimeout(() => chip.remove(), 300);
+}
+
+/* ---------------- results helpers ---------------- */
+function clearLog(title) { $("#log").innerHTML = ""; if (title) step(title); }
+function add(html, cls) { const d = document.createElement("div"); d.className = "res " + (cls || ""); d.innerHTML = html; $("#log").appendChild(d); $("#results").scrollTop = 1e9; return d; }
+function step(t) { return add(t, "step"); }
+function kv(k, v, hl) { return add(`<span class="k">${k}</span><span class="v ${hl ? "hl" : ""}">${v}</span>`, "kv"); }
+function banner(t, good) { return add(`<div class="banner ${good ? "good" : "bad"}">${good ? "✔" : "✘"} ${t}</div>`); }
+
+/* ---------------- chart (illustration) ---------------- */
+const SECRET = 3, SLOPE = 1.6;
+const X = (x) => 40 + x * 105, Y = (y) => 225 - y * 20;
+function chartBase() {
+  let g = `<defs><clipPath id="clip"><rect x="40" y="10" width="370" height="215"/></clipPath></defs>`;
+  g += `<line x1="40" y1="225" x2="410" y2="225" stroke="#30363d"/><line x1="40" y1="10" x2="40" y2="225" stroke="#30363d"/>`;
+  [1, 2, 3].forEach((i) => g += `<text x="${X(i)}" y="243" fill="#8b949e" font-size="12" text-anchor="middle">maintainer ${i}</text>`);
+  g += `<text x="34" y="${Y(10) + 4}" fill="#8b949e" font-size="12" text-anchor="end">y</text>`;
+  g += `<g id="lines" clip-path="url(#clip)"></g><g id="pts"></g>`;
+  $("#svg").innerHTML = g;
+}
+function chartLine(b, slope, color, width = 3, opacity = 1) {
+  const x2 = 3.5;
+  const l = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  l.setAttribute("x1", X(0)); l.setAttribute("y1", Y(b)); l.setAttribute("x2", X(x2)); l.setAttribute("y2", Y(b + slope * x2));
+  l.setAttribute("stroke", color); l.setAttribute("stroke-width", width); l.setAttribute("opacity", opacity);
+  l.style.transition = "opacity .4s"; $("#lines").appendChild(l); return l;
+}
+function chartPoint(x, y, color, label, r = 7, hollow = false, dy = 5) {
+  const ns = "http://www.w3.org/2000/svg";
+  const c = document.createElementNS(ns, "circle");
+  c.setAttribute("cx", X(x)); c.setAttribute("cy", Y(y)); c.setAttribute("r", r);
+  c.setAttribute("fill", hollow ? "#0d1117" : color); c.setAttribute("stroke", color); c.setAttribute("stroke-width", 3);
+  $("#pts").appendChild(c);
+  if (label) { const t = document.createElementNS(ns, "text"); t.setAttribute("x", X(x) + 12); t.setAttribute("y", Y(y) + dy);
+    t.setAttribute("fill", color); t.setAttribute("font-size", "13"); t.setAttribute("font-weight", "600"); t.textContent = label; $("#pts").appendChild(t); }
+}
+function chartFull() {
+  chartBase();
+  chartLine(SECRET, SLOPE, "#58a6ff");
+  [1, 2, 3].forEach((i) => chartPoint(i, SECRET + SLOPE * i, "#58a6ff", `s${sub(i)}`));
+  chartPoint(0, SECRET, "#bc8cff", "key = f(0), never computed", 8, true, 24);
+}
+
+/* ---------------- scenes ---------------- */
+async function sceneNonce() {
+  document.body.classList.add("solo");
+  caption("Before FROST: one vendor, one private key", "the problem");
+  clearLog("A vendor signs two releases, but a buggy RNG repeats the nonce k");
+  chartBase();
+  const solo = $("#solo");
+  solo.innerHTML = '<div class="solo-key" id="soloKey">🔑 vendor\'s single private key x</div>';
+  const row = (html) => { const d = document.createElement("div"); d.className = "solo-row"; d.innerHTML = html; solo.appendChild(d); return d; };
+  const r = await api("/api/attack/nonce");
+  await sleep(500);
+  row(`sign <b>v1.0</b> → R = <span class="mono hl">${short(r.R1, 20)}</span>`);
+  kv("sig(v1.0).R", short(r.R1, 24), true);
+  await sleep(600);
+  row(`sign <b>v1.1</b> → R = <span class="mono hl">${short(r.R2, 20)}</span> &nbsp;same nonce!`);
+  kv("sig(v1.1).R", short(r.R2, 24) + "  ← identical", true);
+  await sleep(900);
+  const eq = document.createElement("div"); eq.className = "solo-eq"; eq.textContent = "x = (z₁ − z₂) / (c₁ − c₂)  mod L"; solo.appendChild(eq);
+  step("Attacker solves for the private key");
+  await sleep(800);
+  row(`recovered x = <span class="mono badk">${short(r.recovered_key, 24)}</span>`);
+  kv("real private key", short(r.real_key, 32));
+  kv("recovered key", short(r.recovered_key, 32) + (r.recovered ? "  ← match" : ""), true);
+  $("#soloKey").classList.add("leaked"); $("#soloKey").textContent = "🔓 private key LEAKED";
+  await sleep(700);
+  step("Attacker signs “malicious-update-v6.6.6” with it");
+  if (r.forgery_valid) banner("Forged update VERIFIES. One key + one mistake = total compromise", false);
+  await sleep(1000);
+  step("FROST: try to sign twice with the same nonces");
+  await sleep(400);
+  if (r.frost_refused_reuse) banner("Refused: FROST nonces are single-use", true);
+}
+
+async function sceneDKG() {
+  caption("Three maintainers create one key together", "no trusted dealer");
+  clearLog("Distributed key generation (2-of-3)");
+  haveKey = true; clearMarks(); selected = new Set([1, 3]);
+  const r = await api("/api/dkg");
+  chartBase();
+  step("Round 1 · each publishes polynomial commitments + a zero-knowledge proof");
+  await Promise.all([1, 2, 3].map((i) => fly(card(i), $("#coord"), "C₀ + ZK proof", "purple")));
+  r.maintainers.forEach((m) => { $("#comm" + m.id).textContent = short(m.commitment, 20); });
+  $("#coordMath").textContent = "3 proofs of knowledge ✔";
+  kv("proofs of knowledge", "all 3 valid");
+  await sleep(500);
+  step("Round 2 · each sends every other maintainer a share, encrypted (DH + AES-GCM)");
+  const pairs = [[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]];
+  await Promise.all(pairs.map(([a, b], k) => sleep(k * 90).then(() => fly(card(a), card(b), "🔒 f" + sub(a) + "(" + b + ")", "", 900))));
+  r.maintainers.forEach((m) => { $("#share" + m.id).textContent = short(m.share, 20); pulse(card(m.id)); });
+  kv("Feldman checks", "every received share matches its commitments");
+  $("#gpk").textContent = short(r.group_public_key, 40);
+  await sleep(300);
+  chartFull();
+  paintSelection();
+  banner("One group key. Nobody, at any point, held the private key", true);
+}
+
+async function ensureKey() { if (!haveKey) await sceneDKG(); }
+
+async function signFlow(ids, opts = {}) {
+  step(`Round 1 · maintainers ${ids.join(" & ")} commit to fresh nonces (D, E)`);
+  await Promise.all(ids.map((i) => fly(card(i), $("#coord"), `D${sub(i)}, E${sub(i)}`)));
+  $("#coordMath").textContent = "ρᵢ = H(msg, all commitments, i)   R = Σ(Dᵢ + ρᵢ·Eᵢ)";
+  await sleep(500);
+  step("Round 2 · each returns zᵢ = dᵢ + eᵢρᵢ + λᵢsᵢc");
+  await Promise.all(ids.map((i) => fly($("#coord"), card(i), "ρ, R, c", "purple", 650)));
+  await Promise.all(ids.map((i) => fly(card(i), $("#coord"), `z${sub(i)}`, opts.evil === i ? "bad" : "good")));
+}
+
+async function sceneSign() {
+  await ensureKey();
+  clearMarks(); paintSelection(); chartFull();
+  const ids = [...selected].sort();
+  caption(`Maintainers ${ids.join(" & ")} approve myapp 1.0`, "click cards to choose signers");
+  clearLog("Threshold signing (FROST, two rounds)");
+  const r = await api("/api/sign", { signers: ids });
+  if (!r.ok) {
+    kv("files", Object.keys(r.manifest.files).join(", "));
+    await sleep(300);
+    banner(`Cannot sign: ${r.error}. One maintainer alone is below the threshold`, false);
+    $("#output").classList.add("bad");
+    return;
+  }
+  kv("release", `${r.manifest.name} ${r.manifest.version}`);
+  kv("Merkle root", short(r.manifest.merkle_root, 32));
+  await signFlow(ids);
+  $("#coordMath").textContent = "check each zᵢ ✔   z = Σ zᵢ";
+  $("#coord").classList.add("flash-good");
+  await sleep(400);
+  await fly($("#coord"), $("#output"), "signature (R, z)", "good");
+  $("#lastSig").textContent = short(r.signature, 48);
+  kv("signature", short(r.signature, 40));
+  step(`Verify with a stock tool: ${r.stock_verify.tool}`);
+  kv("$", r.stock_verify.command);
+  await sleep(500);
+  $("#output").classList.add(r.stock_verify.ok ? "good" : "bad");
+  banner(r.stock_verify.ok ? `${r.stock_verify.tool}: signature verified. A standard tool, a threshold key` : "Verification failed", r.stock_verify.ok);
+}
+
+async function sceneStolen() {
+  await ensureKey();
+  clearMarks();
+  caption("An attacker steals maintainer 2's laptop", "fewer than t shares");
+  clearLog("Attacker holds share s₂ only");
+  setEvil(2, "STOLEN");
+  const r = await api("/api/attack/stolen");
+  kv("stolen share s₂", short(r.stolen_share, 32), true);
+  chartBase();
+  const y2 = SECRET + SLOPE * 2;
+  chartPoint(2, y2, "#f85149", "s₂ (stolen)", 8, false, -14);
+  step("Which key does s₂ belong to? Every intercept fits");
+  for (let k = 0; k < 9; k++) {
+    const b = 0.5 + k * 1.1, slope = (y2 - b) / 2;
+    chartLine(b, slope, k === 4 ? "#bc8cff" : "#8b949e", 2, 0.55);
+    chartPoint(0, b, "#8b949e", "", 4);
+    await sleep(160);
+  }
+  r.candidates.forEach((c) => kv("candidate key", short(c, 24) + "  consistent ✔"));
+  await sleep(500);
+  step("Attacker tries to sign a malicious update alone");
+  await fly(card(2), $("#coord"), "forged z", "bad");
+  $("#coord").classList.add("flash-good");
+  banner(r.forgery_valid ? "Forgery accepted (unexpected)" : "Forgery rejected: one share carries zero information", !r.forgery_valid);
+}
+
+async function sceneCheater() {
+  await ensureKey();
+  clearMarks(); chartFull();
+  caption("Maintainer 3 turns malicious during signing", "accountability");
+  clearLog("Maintainers 1 & 3 sign, but 3 sends a garbage share");
+  selected = new Set([1, 3]); paintSelection(); setEvil(3, "MALICIOUS");
+  const r = await api("/api/attack/cheater");
+  await signFlow([1, 3], { evil: 3 });
+  kv("z₃ sent", short(r.bad_share, 32), true);
+  step("Without per-share checks");
+  kv("signature valid?", String(r.valid_without_checks) + "  (and nobody knows why)");
+  await sleep(500);
+  step("FROST coordinator checks zᵢ·G = Dᵢ + ρᵢEᵢ + c·λᵢ·Yᵢ for each share");
+  $("#coordMath").textContent = `z₃·G ≠ D₃ + ρ₃E₃ + c·λ₃·Y₃  ✘`;
+  $("#coord").classList.add("flash-bad");
+  await sleep(400);
+  banner(`Share rejected. Maintainer ${r.culprit} identified`, true);
+}
+
+async function sceneRogue() {
+  haveKey = true; clearMarks();
+  caption("Rogue-key attack during key generation", "3-of-3 policy");
+  clearLog("Maintainer 3 speaks last and cancels the others' contributions");
+  setEvil(3, "ROGUE");
+  chartBase();
+  const r = await api("/api/attack/rogue");
+  step("Naive key generation (no proof of knowledge)");
+  await Promise.all([1, 2].map((i) => fly(card(i), $("#coord"), "C" + sub(i) + "₀")));
+  await fly(card(3), $("#coord"), "C₃₀ = x*·G − C₁₀ − C₂₀", "bad", 900);
+  $("#coordMath").textContent = "Y = C₁₀ + C₂₀ + C₃₀ = x*·G";
+  $("#coord").classList.add("flash-bad");
+  kv("honest share checks", "all passed");
+  kv("group key = attacker's key?", String(r.group_key_equals_attacker_key), true);
+  await sleep(500);
+  if (r.naive_hijacked) banner("Maintainer 3 signed ALONE under a 3-of-3 policy", false);
+  await sleep(1000);
+  step("FROST key generation: every C_i0 needs a Schnorr zero-knowledge proof");
+  $("#coord").classList.remove("flash-bad");
+  await fly(card(3), $("#coord"), "C₃₀ + proof?", "bad", 800);
+  $("#coordMath").textContent = "proof for C₃₀ ✘ (it was built by subtraction)";
+  $("#coord").classList.add("flash-good");
+  await sleep(300);
+  banner(`Key generation aborted: participant ${r.fixed_rejected} has no valid proof`, true);
+}
+
+async function sceneTamper() {
+  await ensureKey();
+  clearMarks(); chartFull();
+  caption("A mirror flips one byte in the download", "integrity");
+  clearLog("Release signed by maintainers 1 & 3");
+  const r = await api("/api/attack/tamper");
+  const rows = {};
+  r.files.forEach((f) => rows[f] = add(`✔ ${f}`, "file"));
+  kv("signed Merkle root", short(r.root, 32));
+  await fly($("#coord"), $("#output"), "📦 myapp 1.0 + signature", "good", 900);
+  banner("Authentic: signature valid, files match", true);
+  $("#output").classList.add("good");
+  await sleep(1000);
+  step("Attacker modifies one byte of bin/myapp.py");
+  await fly($("#coord"), $("#output"), "📦 myapp 1.0 (1 byte flipped)", "bad", 900);
+  r.changed.forEach((f) => { rows[f].classList.add("file", "badf"); rows[f].textContent = `✘ ${f}  (changed)`; });
+  kv("recomputed root", short(r.new_root, 32) + "  ≠ signed root", true);
+  $("#output").classList.replace("good", "bad");
+  await sleep(400);
+  banner("DO NOT INSTALL: release failed verification", false);
+}
+
+/* ---------------- controls ---------------- */
+function buildControls() {
+  const f = $("#controls");
+  f.innerHTML = SCENES.map((s) => `<button id="btn${s.n}" data-n="${s.n}"><span class="n">${s.n}</span>${s.name}</button>`).join("")
+    + `<span class="spacer"></span><span class="hint">keys 1–7 · → next · R reset</span><button id="btnReset">Reset</button>`;
+  SCENES.forEach((s) => $("#btn" + s.n).addEventListener("click", () => run(s.n)));
+  $("#btnReset").addEventListener("click", reset);
+}
+async function run(n) {
+  if (busy) return;
+  busy = true; document.body.classList.add("busy");
+  document.querySelectorAll("footer button").forEach((b) => b.classList.remove("active"));
+  $("#btn" + n).classList.add("active");
+  $("#sceneLabel").textContent = `Scene ${n} / 7 · ${SCENES[n - 1].name}`;
+  if (n !== 1) document.body.classList.remove("solo");
+  try { await SCENES[n - 1].run(); $("#btn" + n).classList.add("done"); current = n; }
+  catch (e) { banner("Demo error: " + e, false); console.error(e); }
+  finally { busy = false; document.body.classList.remove("busy"); }
+}
+async function reset() {
+  if (busy) return;
+  await api("/api/reset");
+  haveKey = false; current = 0; selected = new Set([1, 3]);
+  document.body.classList.remove("solo");
+  buildCards(); clearMarks(); chartBase(); clearLog();
+  $("#gpk").textContent = "not generated yet"; $("#lastSig").textContent = "none";
+  caption("Three maintainers. No single private key.");
+  $("#sceneLabel").textContent = "Press 1 to start";
+  document.querySelectorAll("footer button").forEach((b) => b.classList.remove("active", "done"));
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key >= "1" && e.key <= "7") run(+e.key);
+  else if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); run(Math.min(current + 1, 7)); }
+  else if (e.key === "r" || e.key === "R") reset();
+});
+
+buildCards(); buildControls(); chartBase(); clearLog();
+add('<span style="color:var(--dim)">Each button runs the real FROST implementation on the server and animates the values it returns.</span>');
+</script>
+</body>
+</html>

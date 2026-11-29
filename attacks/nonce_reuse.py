@@ -60,7 +60,9 @@ def run() -> dict:
     except NonceReuseError as e:
         refused = True
         ui.good(f"Refused: {e}")
-    return {"recovered": x_rec == x, "forgery_valid": ok, "frost_refused_reuse": refused}
+    return {"recovered": x_rec == x, "forgery_valid": ok, "frost_refused_reuse": refused,
+            "R1": s1[:32].hex(), "R2": s2[:32].hex(),
+            "real_key": ui.short(x, 64), "recovered_key": ui.short(x_rec, 64)}
 
 
 if __name__ == "__main__":

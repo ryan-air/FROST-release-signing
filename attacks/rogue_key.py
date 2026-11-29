@@ -75,7 +75,8 @@ def run() -> dict:
     except DKGError as e:
         rejected_culprit = e.culprit
         ui.good(f"Key generation aborted: {e}")
-    return {"naive_hijacked": hijacked and forged_ok, "fixed_rejected": rejected_culprit}
+    return {"naive_hijacked": hijacked and forged_ok, "fixed_rejected": rejected_culprit,
+            "group_key_equals_attacker_key": hijacked, "forged_ok": forged_ok}
 
 
 if __name__ == "__main__":
