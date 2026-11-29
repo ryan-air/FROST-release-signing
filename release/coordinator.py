@@ -43,6 +43,12 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
     def wait():
         return jsonify({"status": "waiting"}), 202
 
+    def reject(reason: str, code: int = 400):
+        return jsonify({"accepted": False, "reason": reason}), code
+
+    def valid_id(pid) -> bool:
+        return isinstance(pid, int) and 1 <= pid <= n
+
     @app.get("/status")
     def status():
         return jsonify({"threshold": threshold, "n": n, "have_group": S["group"] is not None,
@@ -52,8 +58,18 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
     @app.post("/dkg/round1")
     def dkg_round1():
         d = request.get_json()
+        if not valid_id(d.get("id")):
+            return reject("unknown participant id")
+        try:
+            pkg = round1_from_json(d)  # validates point encodings
+        except (KeyError, ValueError) as e:
+            return reject(f"malformed round-1 package: {e}")
+        if len(pkg.commitments) != threshold:
+            return reject("wrong number of commitments")
         with lock:
-            S["r1"][int(d["id"])] = d
+            if d["id"] in S["r1"]:
+                return reject("round-1 package already submitted", 409)
+            S["r1"][d["id"]] = d
             if len(S["r1"]) == n:
                 # The group key and public shares follow from public commitments alone.
                 pkgs = [round1_from_json(x) for x in S["r1"].values()]
@@ -78,7 +94,12 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
     @app.post("/dkg/round2")
     def dkg_round2():
         d = request.get_json()
-        sender = int(d["from"])
+        sender = d.get("from")
+        if not valid_id(sender) or sender not in S["r1"]:
+            return reject("unknown sender")
+        recipients = {int(to) for to in d.get("boxes", {})}
+        if recipients != set(range(1, n + 1)) - {sender}:
+            return reject("must send exactly one encrypted share to every other participant")
         with lock:
             for to, box in d["boxes"].items():
                 S["r2"].setdefault(int(to), {})[sender] = box
@@ -123,10 +144,20 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
     @app.post("/sign/commit")
     def sign_commit():
         d = request.get_json()
+        if S["session"] is None:
+            return reject("no signing session", 409)
+        if not valid_id(d.get("id")):
+            return reject("unknown participant id")
+        try:
+            commitment_from_json(d)  # validates point encodings
+        except (KeyError, ValueError) as e:
+            return reject(f"malformed commitment: {e}")
         with lock:
+            if d["id"] in S["commits"]:
+                return reject("already committed", 409)
             if len(S["commits"]) >= threshold:
-                return jsonify({"accepted": False, "reason": "enough signers already"}), 409
-            S["commits"][int(d["id"])] = d
+                return reject("enough signers already", 409)
+            S["commits"][d["id"]] = d
         return jsonify({"accepted": True})
 
     @app.get("/sign/package")
@@ -138,8 +169,17 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
     @app.post("/sign/share")
     def sign_share():
         d = request.get_json()
+        pid = d.get("id")
+        if pid not in S["commits"] or len(S["commits"]) < threshold:
+            return reject("not in the signer set", 403)
+        try:
+            unsc(d["z"])
+        except (KeyError, ValueError) as e:
+            return reject(f"malformed share: {e}")
         with lock:
-            S["shares"][int(d["id"])] = d["z"]
+            if pid in S["shares"]:
+                return reject("share already submitted", 409)
+            S["shares"][pid] = d["z"]
             if len(S["shares"]) == len(S["commits"]) and S["result"] is None:
                 cms = [commitment_from_json(c) for c in S["commits"].values()]
                 msg = bytes.fromhex(S["session"]["msg"])
