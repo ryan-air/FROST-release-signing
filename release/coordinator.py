@@ -31,11 +31,13 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
         S["r2"] = {}         # recipient -> {sender: encrypted box}
 
     def reset_sign():
-        S["session"] = None  # {"manifest":..., "msg": hex}
+        S["session"] = None  # {"id", "manifest", "msg", "source"}
         S["commits"] = {}    # id -> commitment json (first `threshold` win)
         S["shares"] = {}     # id -> z hex
         S["result"] = None
+        S["declined"] = []   # ids that declined this request
 
+    S["session_counter"] = 0
     reset_dkg()
     reset_sign()
     S["group"] = group
@@ -118,6 +120,14 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
             return wait()
         return jsonify(pkg_to_json(S["group"]))
 
+    @app.get("/dkg/status")
+    def dkg_status():
+        return jsonify({
+            "round1": sorted(S["r1"]),
+            "round2_senders": sorted({s for boxes in S["r2"].values() for s in boxes}),
+            "group_public_key": None if S["group"] is None else S["group"].group_public_key.encode().hex(),
+        })
+
     @app.post("/dkg/reset")
     def dkg_reset():
         with lock:
@@ -132,7 +142,9 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
             if S["group"] is None and d.get("group"):
                 S["group"] = pkg_from_json(d["group"])
             reset_sign()
-            S["session"] = {"manifest": d["manifest"], "msg": manifest_message(d["manifest"]).hex()}
+            S["session_counter"] += 1
+            S["session"] = {"id": S["session_counter"], "manifest": d["manifest"],
+                            "msg": manifest_message(d["manifest"]).hex(), "source": d.get("source")}
         return jsonify({"ok": True})
 
     @app.get("/sign/session")
@@ -152,6 +164,8 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
             commitment_from_json(d)  # validates point encodings
         except (KeyError, ValueError) as e:
             return reject(f"malformed commitment: {e}")
+        if "session" in d and d["session"] != S["session"]["id"]:
+            return reject("stale signing request", 409)
         with lock:
             if d["id"] in S["commits"]:
                 return reject("already committed", 409)
@@ -164,7 +178,8 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
     def sign_package():
         if len(S["commits"]) < threshold:
             return wait()
-        return jsonify({"msg": S["session"]["msg"], "commitments": list(S["commits"].values())})
+        return jsonify({"session": S["session"]["id"], "msg": S["session"]["msg"],
+                        "commitments": list(S["commits"].values())})
 
     @app.post("/sign/share")
     def sign_share():
@@ -190,6 +205,27 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
                 except InvalidSignatureShare as e:
                     S["result"] = {"ok": False, "culprit": e.identifier, "error": str(e)}
         return jsonify({"ok": True})
+
+    @app.post("/sign/decline")
+    def sign_decline():
+        d = request.get_json()
+        if S["session"] is None or not valid_id(d.get("id")):
+            return reject("no such request or participant")
+        with lock:
+            if d["id"] not in S["declined"] and d["id"] not in S["commits"]:
+                S["declined"].append(d["id"])
+        return jsonify({"ok": True})
+
+    @app.get("/sign/status")
+    def sign_status():
+        return jsonify({
+            "threshold": threshold, "n": n,
+            "session": S["session"],
+            "approved": sorted(S["commits"]),
+            "shares": sorted(S["shares"]),
+            "declined": sorted(S["declined"]),
+            "result": S["result"],
+        })
 
     @app.get("/sign/result")
     def sign_result():

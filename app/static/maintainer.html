@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Maintainer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand"><span class="dot"></span><span id="title">Maintainer</span></div>
+  <span class="meta" id="meta"></span>
+  <div class="right">
+    <span class="pill" id="coordPill">coordinator…</span>
+    <span class="pill" id="keyPill">no key</span>
+    <label class="switch" title="Simulate malware on this machine: it will send a bad signature share">
+      <input type="checkbox" id="evil"><span class="track"></span><span>Compromised machine</span>
+    </label>
+  </div>
+</div>
+
+<div class="wrap grid2">
+  <div style="display:grid; gap:16px; align-content:start">
+    <div class="card">
+      <h2>My key share</h2>
+      <div id="keyBox" class="empty">No key yet. Join a key ceremony to create one.</div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="dkgBtn">Join key ceremony</button>
+        <span class="muted small" id="dkgHint"></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Activity</h2>
+      <div class="log" id="log"><div class="empty">Nothing yet.</div></div>
+    </div>
+  </div>
+
+  <div class="card" style="align-self:start">
+    <h2>Signing request <span class="pill" id="reqPill">none</span></h2>
+    <div id="reqBox" class="empty">No pending request. The release manager starts one from the release console.</div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const short = (h, n = 16) => (h && h.length > n ? h.slice(0, n) + "…" : h || "");
+let S = null, openFile = null, lastReqId = null, lastLogLen = -1;
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  return r.json().catch(() => ({}));
+}
+
+function renderTop() {
+  document.documentElement.style.setProperty("--accent", S.accent);
+  document.title = `Maintainer ${S.id}`;
+  $("#title").textContent = `Maintainer ${S.id}`;
+  $("#meta").textContent = `port ${S.port} · holds exactly one share`;
+  $("#coordPill").className = "pill " + (S.coordinator_online ? "good" : "bad");
+  $("#coordPill").textContent = S.coordinator_online ? "coordinator online" : "coordinator offline";
+  $("#keyPill").className = "pill " + (S.key ? "good" : "warn");
+  $("#keyPill").textContent = S.key ? "key share ready" : "no key";
+  $("#evil").checked = S.compromised;
+  document.body.classList.toggle("compromised", S.compromised);
+}
+
+function renderKey() {
+  const k = S.key;
+  $("#keyBox").className = k ? "" : "empty";
+  $("#keyBox").innerHTML = k ? `
+    <div class="kv">
+      <span class="k">secret share</span><span class="v">${esc(k.share_preview)} <span class="muted">(fingerprint ${esc(k.share_fingerprint)})</span></span>
+      <span class="k">stored in</span><span class="v">${esc(k.file)}</span>
+      <span class="k">public share</span><span class="v">${esc(short(k.public_share, 32))}</span>
+      <span class="k">group public key</span><span class="v">${esc(short(k.group_public_key, 32))}</span>
+      <span class="k">group private key</span><span class="v" style="color:var(--accent)">not on this machine, or any machine</span>
+    </div>` : "No key yet. Join a key ceremony to create one.";
+  $("#dkgBtn").disabled = S.dkg_running || !S.coordinator_online;
+  $("#dkgBtn").textContent = S.dkg_running ? "Ceremony in progress…" : (k ? "Join new key ceremony" : "Join key ceremony");
+  $("#dkgHint").textContent = S.dkg_running ? "waiting on the other maintainers" : "";
+}
+
+function renderLog() {
+  if (S.log.length === lastLogLen) return;
+  lastLogLen = S.log.length;
+  $("#log").innerHTML = S.log.length
+    ? S.log.map(([t, text, kind]) => `<div class="${kind}"><span class="t">${t}</span>${esc(text)}</div>`).join("")
+    : '<div class="empty">Nothing yet.</div>';
+  $("#log").scrollTop = 1e9;
+}
+
+let lastReqSig = null;
+function renderRequest() {
+  const r = S.request;
+  const sig = JSON.stringify([r, !!S.key, S.busy, S.compromised]);
+  if (sig === lastReqSig) return;
+  lastReqSig = sig;
+  if (!r) {
+    $("#reqPill").className = "pill"; $("#reqPill").textContent = "none";
+    $("#reqBox").className = "empty";
+    $("#reqBox").textContent = "No pending request. The release manager starts one from the release console.";
+    return;
+  }
+  if (r.id !== lastReqId) { openFile = null; lastReqId = r.id; }
+  const m = r.manifest;
+  let status, cls;
+  if (r.result) { status = r.result.ok ? "signed" : "failed"; cls = r.result.ok ? "good" : "bad"; }
+  else if (r.my_decision) { status = r.my_decision; cls = r.my_decision === "approved" ? "accent" : "warn"; }
+  else { status = "needs your review"; cls = "warn"; }
+  $("#reqPill").className = "pill " + cls; $("#reqPill").textContent = status;
+
+  const files = Object.entries(m.files).map(([p, h]) =>
+    `<tr class="clickable" data-path="${esc(p)}"><td>${r.changed.includes(p) ? '<span class="fail">✘</span>' : '<span class="ok">✔</span>'} ${esc(p)}</td><td class="mono muted">${esc(short(h, 20))}</td></tr>`).join("");
+  const approvals = `${r.approved.length} / ${r.threshold} approvals` + (r.approved.length ? ` (maintainer ${r.approved.join(", ")})` : "")
+    + (r.declined.length ? ` · declined by ${r.declined.join(", ")}` : "");
+  let outcome = "";
+  if (r.result) outcome = r.result.ok
+    ? `<div class="banner good">✔ Signed by maintainers ${r.result.signers.join(" & ")}. Signature ${esc(short(r.result.signature, 24))}</div>`
+    : `<div class="banner bad">✘ ${esc(r.result.error)}</div>`;
+  else if (r.my_decision === "approved") outcome = `<div class="banner warn">Waiting for ${Math.max(r.threshold - r.approved.length, 0)} more approval(s)…</div>`;
+
+  const canAct = !r.my_decision && !r.result && S.key && !S.busy;
+  $("#reqBox").className = "";
+  $("#reqBox").innerHTML = `
+    <div class="kv">
+      <span class="k">release</span><span class="v" style="font-size:15px;font-weight:700">${esc(m.name)} ${esc(m.version)}</span>
+      <span class="k">Merkle root</span><span class="v">${esc(short(m.merkle_root, 40))}</span>
+      <span class="k">my checkout</span><span class="v">${r.local_copy ? esc(r.local_copy) : "—"} ${r.matches_local === true ? '<span class="ok">matches manifest</span>' : r.matches_local === false ? '<span class="fail">DOES NOT match</span>' : ""}</span>
+      <span class="k">approvals</span><span class="v">${esc(approvals)}</span>
+    </div>
+    <table style="margin-top:10px"><thead><tr><th>file (click to review)</th><th>sha-256</th></tr></thead><tbody>${files}</tbody></table>
+    <div id="viewer"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn good" id="approveBtn" ${canAct ? "" : "disabled"}>Approve &amp; sign</button>
+      <button class="btn danger" id="declineBtn" ${canAct ? "" : "disabled"}>Decline</button>
+      ${S.compromised ? '<span class="pill bad">this machine is compromised</span>' : ""}
+    </div>
+    ${outcome}`;
+  document.querySelectorAll("tr.clickable").forEach((tr) => tr.addEventListener("click", () => showFile(tr.dataset.path)));
+  $("#approveBtn").onclick = async () => { await post("/api/approve"); tick(); };
+  $("#declineBtn").onclick = async () => { await post("/api/decline"); tick(); };
+  if (openFile) renderViewer();
+}
+
+async function showFile(path) {
+  if (openFile && openFile.path === path) { openFile = null; renderViewer(); return; }
+  const r = await fetch("/api/file?path=" + encodeURIComponent(path)).then((x) => x.json());
+  openFile = r; renderViewer();
+}
+function renderViewer() {
+  const v = $("#viewer"); if (!v) return;
+  v.innerHTML = openFile ? `<pre class="code">${esc(openFile.content ?? openFile.error)}</pre>` : "";
+}
+
+async function tick() {
+  try {
+    S = await fetch("/api/state").then((r) => r.json());
+    renderTop(); renderKey(); renderLog(); renderRequest();
+  } catch (e) { $("#coordPill").className = "pill bad"; $("#coordPill").textContent = "process offline"; }
+}
+
+$("#dkgBtn").onclick = async () => {
+  if (S && S.key && !confirm("Replace this machine's key share with a new ceremony?")) return;
+  await post("/api/dkg"); tick();
+};
+$("#evil").onchange = async (e) => { await post("/api/compromise", { on: e.target.checked }); tick(); };
+tick(); setInterval(tick, 800);
+</script>
+</body>
+</html>

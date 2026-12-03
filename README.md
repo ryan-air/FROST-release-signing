@@ -52,21 +52,30 @@ The binding factor ties every nonce to the exact message and signer set. Without
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q              # 33 tests: RFC 9591 vectors, OpenSSL interop, attacks, networked end-to-end, web demo
-python -m demo.web               # visual demo in the browser (keys 1–7, → next, R reset)
-python -m demo.demo              # terminal demo, Enter between scenes (--pause step | none, --only N)
+python -m pytest -q              # 37 tests: RFC 9591 vectors, OpenSSL interop, attacks, networked end-to-end, the app
+python -m app                    # the release-signing app: one browser window per maintainer + release console
+python -m demo.demo              # terminal walk-through, Enter between scenes (--pause step | none, --only N)
 ```
 
-### Visual demo
+### The app (`python -m app`)
 
-`python -m demo.web` opens a local page (http://127.0.0.1:8500) that runs fully offline. Every button calls the real implementation and animates the values it returns:
+One command starts five separate processes and opens a browser window for each person:
 
-- three maintainer cards with their key shares, a coordinator, and the group key that is *never assembled*
-- a Shamir chart: shares are points on a line and the key is the y-intercept; with one stolen share, every intercept fits
-- signing rounds animated as nonce commitments and signature shares flowing to the coordinator, ending in an OpenSSL check
-- one button per attack: nonce reuse, stolen laptop, corrupt maintainer, rogue key, tampered download
+| Process | URL | Holds |
+|---|---|---|
+| coordinator | http://127.0.0.1:8400 (API) | nothing secret: relays messages, checks and aggregates shares |
+| release console | http://127.0.0.1:8500 | nothing secret: requests signatures, publishes and verifies downloads |
+| maintainer 1 / 2 / 3 | http://127.0.0.1:8501–8503 | exactly one key file each, `workspace/keys/maintainerN/share.json` |
 
-Click maintainer cards to choose who signs; picking only one shows the threshold being enforced.
+A typical run:
+
+1. **Key ceremony.** In the console, *Start new key ceremony*; each maintainer clicks *Join*. They run Pedersen DKG with proofs of knowledge, and shares travel encrypted to each recipient. Every window ends up with a different share and the same group public key. The full private key is never on any machine.
+2. **Release.** The console requests signatures for a folder in `examples/` (e.g. `myapp 1.0`). Each maintainer sees the Merkle root, checks it against their own checkout, can read every file, and approves or declines. When two have approved, the bundle (`files/`, `manifest.json`, `release.sig`, `group_public_key.pem`) is written to `workspace/signed/` and published to `workspace/mirror/`.
+3. **Download.** *Verify* recomputes the Merkle root and checks the signature with stock OpenSSL. *Tamper* edits a file on the mirror like a compromised download server; verification then names the changed file. *Restore* puts it back.
+4. **Corrupt maintainer.** Turn on *Compromised machine* in a maintainer window and approve: it sends a bad signature share, and the coordinator names that maintainer and publishes nothing.
+5. **Attacker tab.** Copy a real key file off disk and try to sign malware with it (rejected); recover a single-key signer's key from a reused nonce; run a rogue-key attack against a naive key ceremony and see the proof of knowledge stop it.
+
+`python -m app --fresh` wipes `workspace/` first; `--no-browser` skips opening windows. Ctrl+C stops all processes.
 
 Each attack also runs on its own:
 
@@ -107,8 +116,9 @@ openssl pkeyutl -verify -pubin -inkey keys/group_public_key.pem -rawin \
 frost/      ed25519.py · ciphersuite.py (H1–H5) · shamir.py · dealer.py · dkg.py · signing.py · schnorr.py
 release/    manifest.py (Merkle) · store.py (serialization, encrypted DKG channel) · coordinator.py · participant.py · cli.py · interop.py (OpenSSL check)
 attacks/    nonce_reuse · single_share · malicious_signer · rogue_key · tampered_release
-demo/       web.py + static/index.html (visual demo) · demo.py (terminal demo) · ui.py
-tests/      RFC 9591 vectors · signing · DKG · attacks · release · networked coordinator · web demo
+app/        __main__.py (launcher) · maintainer.py · portal.py (release console) · static/ (pages)
+demo/       demo.py (terminal walk-through) · web.py (scripted visual walk-through) · ui.py
+tests/      RFC 9591 vectors · signing · DKG · attacks · release · networked coordinator · app · web demo
 examples/   myapp/ (sample release)
 ```
 

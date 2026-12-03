@@ -4,3 +4,4 @@ __pycache__/
 keys/
 out/
 .DS_Store
+workspace/

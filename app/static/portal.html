@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Release console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/app.css">
+<style>
+  :root { --accent: #f0f6fc; }
+  .dot { background: #f0883e; box-shadow: 0 0 0 4px rgba(240,136,62,.25); }
+  .mcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .mcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .mcard .name { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .mcard .sw { width: 10px; height: 10px; border-radius: 50%; }
+  .progress { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .slot { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; color: var(--dim); }
+  .slot.on { border-style: solid; border-color: var(--good); color: var(--good); }
+  .slot.no { border-style: solid; border-color: var(--warn); color: var(--warn); }
+  .slot.badc { border-style: solid; border-color: var(--bad); color: var(--bad); }
+  .hidden { display: none !important; }
+  .btn.primary { background: #f0883e; border-color: #f0883e; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand"><span class="dot"></span>Release console</div>
+  <span class="meta">release manager · holds no key material</span>
+  <div class="tabs" style="margin-left:18px">
+    <button class="tab active" data-tab="overview">Overview</button>
+    <button class="tab" data-tab="release">Release</button>
+    <button class="tab" data-tab="downloads">Downloads</button>
+    <button class="tab" data-tab="attacker">Attacker</button>
+  </div>
+  <div class="right"><span class="pill" id="coordPill">coordinator…</span><span class="pill accent" id="policyPill">2-of-3</span></div>
+</div>
+
+<!-- OVERVIEW -->
+<div class="wrap" id="tab-overview">
+  <div class="card">
+    <h2>Maintainers</h2>
+    <div class="mcards" id="mcards"></div>
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <h2>Signing key <span class="pill" id="keyPill">none</span></h2>
+      <div class="kv">
+        <span class="k">group public key</span><span class="v" id="gpk">—</span>
+        <span class="k">group private key</span><span class="v" style="color:#f0883e">never assembled, held as 3 shares</span>
+        <span class="k">share files</span><span class="v" id="keysPath">—</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Key ceremony</h2>
+      <div class="muted small">Starts a distributed key generation. Each maintainer then clicks <b>Join key ceremony</b> in their own window.</div>
+      <div class="progress" id="dkgProgress"></div>
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="ceremonyBtn">Start new key ceremony</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- RELEASE -->
+<div class="wrap hidden" id="tab-release">
+  <div class="card">
+    <h2>New release</h2>
+    <div class="row">
+      <label class="muted small">source folder</label><select id="source"></select>
+      <label class="muted small">version</label><input type="text" id="version" value="1.0" size="8">
+      <button class="btn primary" id="requestBtn">Request signatures</button>
+      <span class="muted small" id="srcPath"></span>
+      <span class="fail small" id="reqErr"></span>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Current request <span class="pill" id="reqPill">none</span></h2>
+    <div id="reqBox" class="empty">No request yet.</div>
+  </div>
+</div>
+
+<!-- DOWNLOADS -->
+<div class="wrap hidden" id="tab-downloads">
+  <div class="card">
+    <h2>Download mirror</h2>
+    <div class="muted small" id="mirrorPath"></div>
+    <div id="mirrorList" class="empty">Nothing published yet. Sign a release first.</div>
+  </div>
+  <div class="card hidden" id="verifyCard">
+    <h2>Verification <span class="pill" id="verifyPill"></span></h2>
+    <div id="verifyBox"></div>
+  </div>
+</div>
+
+<!-- ATTACKER -->
+<div class="wrap hidden" id="tab-attacker">
+  <div class="card">
+    <h2>Stolen laptop</h2>
+    <div class="muted small">Copy one maintainer's real key file off disk and try to sign a malicious release with it alone.</div>
+    <div class="row" style="margin-top:10px">
+      <select id="stealWho"><option value="1">maintainer 1</option><option value="2" selected>maintainer 2</option><option value="3">maintainer 3</option></select>
+      <button class="btn danger" id="stealBtn">Steal key file &amp; forge</button>
+    </div>
+    <div id="stealBox"></div>
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <h2>Single-key signer with a reused nonce</h2>
+      <div class="muted small">What FROST replaces: one key, and one RNG bug.</div>
+      <div class="row" style="margin-top:10px"><button class="btn danger" id="nonceBtn">Run attack</button></div>
+      <div id="nonceBox"></div>
+    </div>
+    <div class="card">
+      <h2>Rogue-key attack on key generation</h2>
+      <div class="muted small">A 3-of-3 ceremony where the last maintainer cancels the others' contributions.</div>
+      <div class="row" style="margin-top:10px"><button class="btn danger" id="rogueBtn">Run attack</button></div>
+      <div id="rogueBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const short = (h, n = 16) => (h && h.length > n ? h.slice(0, n) + "…" : h || "");
+const COLORS = { 1: "#58a6ff", 2: "#39c5cf", 3: "#bc8cff" };
+let S = null, lastVerified = null;
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  return r.json().catch(() => ({}));
+}
+
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+  ["overview", "release", "downloads", "attacker"].forEach((n) => $("#tab-" + n).classList.toggle("hidden", n !== t.dataset.tab));
+}));
+
+function renderOverview() {
+  $("#coordPill").className = "pill " + (S.coordinator_online ? "good" : "bad");
+  $("#coordPill").textContent = S.coordinator_online ? "coordinator online" : "coordinator offline";
+  $("#policyPill").textContent = `${S.threshold}-of-${S.n} policy`;
+  $("#mcards").innerHTML = Object.entries(S.maintainers).map(([i, m]) => `
+    <div class="mcard">
+      <div class="name"><span class="sw" style="background:${COLORS[i]}"></span>Maintainer ${i}
+        <span class="pill ${m.online ? "good" : "bad"}" style="margin-left:auto">${m.online ? "online" : "offline"}</span></div>
+      <div class="small muted" style="margin-top:6px">${esc(m.url)}</div>
+      <div class="small" style="margin-top:4px">${m.has_key ? '<span class="ok">key share ready</span>' : '<span class="muted">no key share</span>'}
+        ${m.compromised ? ' · <span class="fail">compromised</span>' : ""}</div>
+    </div>`).join("");
+  const gpk = S.dkg && S.dkg.group_public_key;
+  $("#gpk").textContent = gpk || "not created yet";
+  $("#keyPill").className = "pill " + (gpk ? "good" : "warn"); $("#keyPill").textContent = gpk ? "active" : "none";
+  $("#keysPath").textContent = S.paths.keys + "/maintainer{1,2,3}/share.json";
+  const r1 = (S.dkg && S.dkg.round1) || [], r2 = (S.dkg && S.dkg.round2_senders) || [];
+  $("#dkgProgress").innerHTML = [1, 2, 3].map((i) => {
+    const st = r2.includes(i) ? "shares sent" : r1.includes(i) ? "joined (round 1)" : "not joined";
+    return `<div class="slot ${r2.includes(i) ? "on" : r1.includes(i) ? "no" : ""}">Maintainer ${i}<br>${st}</div>`;
+  }).join("");
+  $("#ceremonyBtn").disabled = !S.coordinator_online;
+}
+
+function renderRelease() {
+  const sel = $("#source");
+  if (sel.options.length !== S.sources.length) sel.innerHTML = S.sources.map((s) => `<option>${esc(s)}</option>`).join("");
+  $("#srcPath").textContent = `from ${S.paths.releases}/${sel.value}`;
+  $("#requestBtn").disabled = !S.coordinator_online || !(S.dkg && S.dkg.group_public_key);
+  const st = S.sign;
+  if (!st || !st.session) { $("#reqBox").className = "empty"; $("#reqBox").textContent = "No request yet."; $("#reqPill").className = "pill"; $("#reqPill").textContent = "none"; return; }
+  const m = st.session.manifest, res = st.result;
+  $("#reqPill").className = "pill " + (res ? (res.ok ? "good" : "bad") : "warn");
+  $("#reqPill").textContent = res ? (res.ok ? "signed" : "failed") : `waiting for approvals (${st.approved.length}/${st.threshold})`;
+  const slots = [1, 2, 3].map((i) => {
+    let cls = "", txt = res ? "not needed" : "waiting";
+    if (res && !res.ok && res.culprit === i) { cls = "badc"; txt = "sent an INVALID share"; }
+    else if (st.shares.includes(i)) { cls = "on"; txt = "approved · share received"; }
+    else if (st.approved.includes(i)) { cls = "on"; txt = "approved · committed"; }
+    else if (st.declined.includes(i)) { cls = "no"; txt = "declined"; }
+    return `<div class="slot ${cls}">Maintainer ${i}<br>${txt}</div>`;
+  }).join("");
+  let outcome = "";
+  if (res && res.ok) outcome = `<div class="banner good">✔ Signed by maintainers ${res.signers.join(" & ")}. Bundle saved to ${esc(S.paths.signed)}/${esc(m.name)}-${esc(m.version)}/ and published to the mirror.</div>
+    <div class="kv" style="margin-top:10px"><span class="k">signature</span><span class="v">${esc(res.signature)}</span></div>`;
+  else if (res) outcome = `<div class="banner bad">✘ ${esc(res.error)}. The coordinator checked every share and rejected it; nothing was published.</div>`;
+  $("#reqBox").className = "";
+  $("#reqBox").innerHTML = `
+    <div class="kv">
+      <span class="k">release</span><span class="v" style="font-weight:700">${esc(m.name)} ${esc(m.version)}</span>
+      <span class="k">files</span><span class="v">${Object.keys(m.files).map(esc).join(", ")}</span>
+      <span class="k">Merkle root</span><span class="v">${esc(m.merkle_root)}</span>
+    </div>
+    <div class="progress">${slots}</div>${outcome}`;
+}
+
+function renderDownloads() {
+  $("#mirrorPath").textContent = `${S.paths.mirror}/ (what users download)`;
+  if (!S.mirror.length) { $("#mirrorList").className = "empty"; $("#mirrorList").textContent = "Nothing published yet. Sign a release first."; return; }
+  const key = S.mirror.join("|");
+  if ($("#mirrorList").dataset.key === key) return;
+  $("#mirrorList").dataset.key = key;
+  $("#mirrorList").className = "";
+  $("#mirrorList").innerHTML = `<table><thead><tr><th>bundle</th><th>location</th><th></th></tr></thead><tbody>` +
+    S.mirror.map((b) => `<tr><td><b>${esc(b)}</b></td><td class="mono muted">${esc(S.paths.mirror)}/${esc(b)}/</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn" data-act="verify" data-b="${esc(b)}">Verify</button>
+        <button class="btn danger" data-act="tamper" data-b="${esc(b)}">Tamper (mirror attack)</button>
+        <button class="btn" data-act="restore" data-b="${esc(b)}">Restore</button></td></tr>`).join("") + `</tbody></table>`;
+  document.querySelectorAll("#mirrorList button").forEach((b) => b.addEventListener("click", () => mirrorAction(b.dataset.act, b.dataset.b)));
+}
+
+async function mirrorAction(act, b) {
+  let note = "";
+  if (act === "tamper") { const r = await post("/api/tamper", { release: b }); note = `Attacker modified ${r.file} on the mirror.`; }
+  if (act === "restore") { await post("/api/restore", { release: b }); note = "Mirror restored from the signed bundle."; }
+  await verify(b, note);
+}
+
+async function verify(b, note = "") {
+  const r = await post("/api/verify", { release: b });
+  $("#verifyCard").classList.remove("hidden");
+  $("#verifyPill").className = "pill " + (r.ok ? "good" : "bad"); $("#verifyPill").textContent = r.ok ? "authentic" : "REJECTED";
+  $("#verifyBox").innerHTML = (note ? `<div class="muted small" style="margin-bottom:8px">${esc(note)}</div>` : "") + `
+    <table><thead><tr><th>file in ${esc(r.path)}/files</th><th>matches signed manifest</th></tr></thead><tbody>
+      ${r.files.map((f) => `<tr><td class="mono">${esc(f.path)}</td><td>${f.ok ? '<span class="ok">✔</span>' : '<span class="fail">✘ modified</span>'}</td></tr>`).join("")}
+    </tbody></table>
+    <div class="kv" style="margin-top:10px">
+      <span class="k">signed Merkle root</span><span class="v">${esc(r.signed_root)}</span>
+      <span class="k">recomputed root</span><span class="v ${r.files_ok ? "" : "fail"}">${esc(r.recomputed_root)}</span>
+      <span class="k">signature check</span><span class="v">${r.signature_ok ? '<span class="ok">valid</span>' : '<span class="fail">invalid</span>'} · ${esc(r.tool)}</span>
+      <span class="k">command</span><span class="v">$ ${esc(r.command)}</span>
+      <span class="k">signed by</span><span class="v">${r.signers.length ? "maintainers " + r.signers.join(" & ") + " (one group signature)" : "—"}</span>
+    </div>
+    <div class="banner ${r.ok ? "good" : "bad"}">${r.ok ? "✔ Safe to install: valid group signature over these exact files" : "✘ DO NOT INSTALL: " + (r.changed.length ? r.changed.join(", ") + " changed after signing" : "signature invalid")}</div>`;
+}
+
+async function tick() {
+  try { S = await fetch("/api/state").then((r) => r.json()); renderOverview(); renderRelease(); renderDownloads(); }
+  catch (e) { $("#coordPill").className = "pill bad"; $("#coordPill").textContent = "console offline"; }
+}
+
+$("#ceremonyBtn").onclick = async () => {
+  if (S.dkg && S.dkg.group_public_key && !confirm("Start a new ceremony? Maintainers will create a new group key.")) return;
+  await post("/api/ceremony"); tick();
+};
+$("#requestBtn").onclick = async () => {
+  const r = await post("/api/request", { source: $("#source").value, version: $("#version").value });
+  $("#reqErr").textContent = r.ok ? "" : (r.error || "request failed"); tick();
+};
+$("#source").onchange = () => renderRelease();
+
+$("#stealBtn").onclick = async () => {
+  const r = await post("/api/attack/stolen", { maintainer: +$("#stealWho").value });
+  $("#stealBox").innerHTML = r.ok === false ? `<div class="banner warn">${esc(r.error)}</div>` : `
+    <div class="kv" style="margin-top:10px">
+      <span class="k">stolen file</span><span class="v">${esc(r.file)}</span>
+      <span class="k">forged release</span><span class="v">${esc(r.forged_release)}</span>
+      <span class="k">forged signature</span><span class="v">${esc(short(r.signature, 48))}</span>
+      <span class="k">checked with</span><span class="v">${esc(r.tool)}</span>
+    </div>
+    <pre class="code">${esc(r.file_contents)}</pre>
+    <div class="banner ${r.accepted ? "bad" : "good"}">${r.accepted ? "✘ Forgery accepted" : "✔ Forgery rejected: one share is below the 2-of-3 threshold and reveals nothing about the group key"}</div>`;
+};
+$("#nonceBtn").onclick = async () => {
+  const r = await post("/api/attack/nonce");
+  $("#nonceBox").innerHTML = `<div class="kv" style="margin-top:10px">
+    <span class="k">sig(v1.0).R</span><span class="v" style="color:var(--warn)">${esc(short(r.R1, 32))}</span>
+    <span class="k">sig(v1.1).R</span><span class="v" style="color:var(--warn)">${esc(short(r.R2, 32))} (same)</span>
+    <span class="k">real key</span><span class="v">${esc(short(r.real_key, 32))}</span>
+    <span class="k">recovered key</span><span class="v fail">${esc(short(r.recovered_key, 32))}</span></div>
+    <div class="banner bad">✘ Key recovered from two signatures; forged update ${r.forgery_valid ? "verifies" : "fails"}</div>
+    <div class="banner good">✔ FROST refuses to reuse signing nonces</div>`;
+};
+$("#rogueBtn").onclick = async () => {
+  const r = await post("/api/attack/rogue");
+  $("#rogueBox").innerHTML = `<div class="kv" style="margin-top:10px">
+    <span class="k">without proofs</span><span class="v">group key = attacker's key: ${r.group_key_equals_attacker_key}</span>
+    <span class="k">with ZK proofs</span><span class="v">ceremony aborted, blamed participant ${r.fixed_rejected}</span></div>
+    <div class="banner bad">✘ Naive ceremony: maintainer 3 can sign alone</div>
+    <div class="banner good">✔ FROST ceremony: rogue contribution rejected</div>`;
+};
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>
