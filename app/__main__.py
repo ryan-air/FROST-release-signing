@@ -1,7 +1,8 @@
 """Start the whole system: python -m app
 
   coordinator            http://127.0.0.1:8400   untrusted relay (no keys)
-  release console        http://127.0.0.1:8500   release manager (no keys)
+  presenter window       http://127.0.0.1:8500   one window driving everything
+  release console        http://127.0.0.1:8500/console   release manager (no keys)
   maintainer 1 / 2 / 3   http://127.0.0.1:8501-8503   one process and one key file each
 
 Ctrl+C stops everything. Keys, signed bundles and the download mirror live in workspace/.
@@ -66,18 +67,16 @@ def main(argv=None):
         sys.exit("Failed to start all processes.")
 
     print("frost release signing: all processes running")
-    print(f"  release console   http://127.0.0.1:{common.PORTAL_PORT}")
+    print(f"  presenter window  http://127.0.0.1:{common.PORTAL_PORT}   (open this one)")
+    print(f"  release console   http://127.0.0.1:{common.PORTAL_PORT}/console")
     for i, p in common.MAINTAINER_PORTS.items():
-        print(f"  maintainer {i}      http://127.0.0.1:{p}")
+        print(f"  maintainer {i}      http://127.0.0.1:{p}   (its own process and key file)")
     print(f"  coordinator       http://127.0.0.1:{common.COORDINATOR_PORT}  (API only)")
     print(f"  workspace         {common.rel(common.WORKSPACE)}/")
     print("Ctrl+C to stop.")
 
     if not args.no_browser:
         webbrowser.open_new(f"http://127.0.0.1:{common.PORTAL_PORT}")
-        for p in common.MAINTAINER_PORTS.values():
-            time.sleep(0.3)
-            webbrowser.open_new(f"http://127.0.0.1:{p}")
 
     def stop(*_):
         for p in running.values():

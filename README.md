@@ -59,23 +59,25 @@ python -m demo.demo              # terminal walk-through, Enter between scenes (
 
 ### The app (`python -m app`)
 
-One command starts five separate processes and opens a browser window for each person:
+One command starts five separate processes and opens **one presenter window** (http://127.0.0.1:8500) that drives them all:
 
-| Process | URL | Holds |
+| Process | Port | Holds |
 |---|---|---|
-| coordinator | http://127.0.0.1:8400 (API) | nothing secret: relays messages, checks and aggregates shares |
-| release console | http://127.0.0.1:8500 | nothing secret: requests signatures, publishes and verifies downloads |
-| maintainer 1 / 2 / 3 | http://127.0.0.1:8501–8503 | exactly one key file each, `workspace/keys/maintainerN/share.json` |
+| coordinator | 8400 (API) | nothing secret: relays messages, checks and aggregates signature shares |
+| release console + presenter window | 8500 | nothing secret: requests signatures, publishes and verifies downloads |
+| maintainer 1 / 2 / 3 | 8501–8503 | exactly one key file each, `workspace/keys/maintainerN/share.json` |
 
-A typical run:
+The presenter window shows the three maintainers as cards on the right (each backed by its own process and key file) and walks through seven steps (keys **1–7** or **← →**):
 
-1. **Key ceremony.** In the console, *Start new key ceremony*; each maintainer clicks *Join*. They run Pedersen DKG with proofs of knowledge, and shares travel encrypted to each recipient. Every window ends up with a different share and the same group public key. The full private key is never on any machine.
-2. **Release.** The console requests signatures for a folder in `examples/` (e.g. `myapp 1.0`). Each maintainer sees the Merkle root, checks it against their own checkout, can read every file, and approves or declines. When two have approved, the bundle (`files/`, `manifest.json`, `release.sig`, `group_public_key.pem`) is written to `workspace/signed/` and published to `workspace/mirror/`.
-3. **Download.** *Verify* recomputes the Merkle root and checks the signature with stock OpenSSL. *Tamper* edits a file on the mirror like a compromised download server; verification then names the changed file. *Restore* puts it back.
-4. **Corrupt maintainer.** Turn on *Compromised machine* in a maintainer window and approve: it sends a bad signature share, and the coordinator names that maintainer and publishes nothing.
-5. **Attacker tab.** Copy a real key file off disk and try to sign malware with it (rejected); recover a single-key signer's key from a reused nonce; run a rogue-key attack against a naive key ceremony and see the proof of knowledge stop it.
+1. **Key ceremony.** Pedersen DKG with proofs of knowledge; shares travel encrypted to each recipient. Three different shares, one group key, no full private key anywhere.
+2. **Sign a release.** Request signatures on `myapp 1.0`; read any file; click *Approve & sign* on two maintainer cards. One approval is not enough.
+3. **Verify download.** Recompute the Merkle root and check the signature with stock OpenSSL.
+4. **Hacked mirror.** Change one word on the download mirror; verification names the file. *Restore* puts it back.
+5. **Corrupt maintainer.** Infect maintainer 3; it sends a garbage signature share. The coordinator names it and publishes nothing.
+6. **Stolen laptop.** Copy a real key file off disk and sign malware with it: rejected.
+7. **Why not one key?** Recover a single signer's key from a reused nonce; break a naive key ceremony with a rogue key, and watch the proof of knowledge stop it.
 
-`python -m app --fresh` wipes `workspace/` first; `--no-browser` skips opening windows. Ctrl+C stops all processes.
+**R** (or *Reset*) deletes keys and bundles and starts over. `--fresh` wipes `workspace/` at launch, `--no-browser` skips opening the window, and `FROST_PORT_OFFSET=1000` shifts every port if 8400/8500 are taken. Each maintainer also has its own page at its port, and the multi-tab release console is at `/console`.
 
 Each attack also runs on its own:
 

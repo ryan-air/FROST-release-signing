@@ -69,6 +69,10 @@ def create_portal_app(coordinator: str, maintainers: dict[int, str]) -> Flask:
 
     @app.get("/")
     def index():
+        return common.serve_page("stage.html")
+
+    @app.get("/console")
+    def console_page():
         return common.serve_page("portal.html")
 
     @app.get("/app.css")
@@ -86,10 +90,12 @@ def create_portal_app(coordinator: str, maintainers: dict[int, str]) -> Flask:
         for i, url in maintainers.items():
             c, body = (None, None)
             try:
-                c, body = participant.http("GET", f"{url}/api/ping")
+                c, body = participant.http("GET", f"{url}/api/state")
             except Exception:
                 pass
-            ms[i] = {"url": url, "online": c == 200, **(body or {})}
+            body = body or {}
+            ms[i] = {"url": url, "online": c == 200, **body,
+                     "has_key": bool(body.get("key")), "log": (body.get("log") or [])[-4:]}
         return jsonify({
             "coordinator_online": code == 200,
             "threshold": common.THRESHOLD, "n": common.N,
@@ -162,6 +168,60 @@ def create_portal_app(coordinator: str, maintainers: dict[int, str]) -> Flask:
         dst = bundle(name)
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(src, dst)
+        return jsonify({"ok": True})
+
+    # --- one-window presenter: drive the maintainer processes ----------------
+    PROXY = {("GET", "state"), ("GET", "file"), ("POST", "approve"), ("POST", "decline"),
+             ("POST", "compromise"), ("POST", "dkg")}
+
+    @app.route("/api/m/<int:mid>/<action>", methods=["GET", "POST"])
+    def proxy(mid, action):
+        if mid not in maintainers or (request.method, action) not in PROXY:
+            return jsonify({"ok": False, "error": "unknown maintainer or action"}), 404
+        path = f"/api/{action}"
+        if request.method == "GET" and request.query_string:
+            path += "?" + request.query_string.decode()
+        try:
+            code, body = participant.http(request.method, maintainers[mid] + path,
+                                          request.get_json(silent=True) if request.method == "POST" else None)
+        except Exception:
+            return jsonify({"ok": False, "error": f"maintainer {mid} is offline"}), 502
+        return jsonify(body or {}), code or 502
+
+    @app.post("/api/demo/ceremony")
+    def demo_ceremony():
+        """Open a new key ceremony and have every maintainer process join it."""
+        code, _ = coord("POST", "/dkg/reset")
+        if code != 200:
+            return jsonify({"ok": False, "error": "coordinator offline"}), 502
+        # Old requests and bundles were signed by the key being replaced.
+        coord("POST", "/sign/reset")
+        for d in (common.out_dir(), common.mirror_dir()):
+            shutil.rmtree(d, ignore_errors=True)
+        joined = []
+        for i, url in maintainers.items():
+            try:
+                c, _ = participant.http("POST", f"{url}/api/dkg")
+                if c == 200:
+                    joined.append(i)
+            except Exception:
+                pass
+        return jsonify({"ok": len(joined) == len(maintainers), "joined": joined})
+
+    @app.post("/api/demo/reset")
+    def demo_reset():
+        """Back to the start: no keys, no requests, no bundles, nobody compromised."""
+        coord("POST", "/sign/reset")
+        coord("POST", "/dkg/reset")
+        for url in maintainers.values():
+            try:
+                participant.http("POST", f"{url}/api/reset")
+            except Exception:
+                pass
+        for d in (common.keys_dir(), common.out_dir(), common.mirror_dir()):
+            shutil.rmtree(d, ignore_errors=True)
+        common.keys_dir().mkdir(parents=True, exist_ok=True)
+        saved_sessions.clear()
         return jsonify({"ok": True})
 
     # --- attacker workbench ------------------------------------------------

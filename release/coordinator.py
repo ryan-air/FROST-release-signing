@@ -206,6 +206,12 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
                     S["result"] = {"ok": False, "culprit": e.identifier, "error": str(e)}
         return jsonify({"ok": True})
 
+    @app.post("/sign/reset")
+    def sign_reset():
+        with lock:
+            reset_sign()
+        return jsonify({"ok": True})
+
     @app.post("/sign/decline")
     def sign_decline():
         d = request.get_json()

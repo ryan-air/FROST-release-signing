@@ -14,9 +14,10 @@ STATIC = Path(__file__).resolve().parent / "static"
 RELEASES = Path(os.environ.get("FROST_RELEASES", ROOT / "examples"))     # source trees maintainers review
 WORKSPACE = Path(os.environ.get("FROST_WORKSPACE", ROOT / "workspace"))  # keys, signed bundles, mirror
 
-COORDINATOR_PORT = 8400
-PORTAL_PORT = 8500
-MAINTAINER_PORTS = {1: 8501, 2: 8502, 3: 8503}
+_OFFSET = int(os.environ.get("FROST_PORT_OFFSET", "0"))  # shift all ports if 8400/8500 are taken
+COORDINATOR_PORT = 8400 + _OFFSET
+PORTAL_PORT = 8500 + _OFFSET
+MAINTAINER_PORTS = {1: 8501 + _OFFSET, 2: 8502 + _OFFSET, 3: 8503 + _OFFSET}
 THRESHOLD, N = 2, 3
 
 

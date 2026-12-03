@@ -192,6 +192,12 @@ def create_maintainer_app(identifier: int, coordinator: str) -> Flask:
             else "Machine restored to normal", "bad" if S["compromised"] else "")
         return jsonify({"ok": True})
 
+    @app.post("/api/reset")
+    def reset():
+        with lock:
+            S.update(compromised=False, log=[], decisions={}, outcomes={})
+        return jsonify({"ok": True})
+
     @app.get("/api/file")
     def view_file():
         st = coordinator_status()

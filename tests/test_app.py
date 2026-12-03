@@ -119,3 +119,33 @@ def test_portal_rejects_bad_input(system):
     portal, _ = system
     assert portal.post("/api/request", json={"source": "myapp", "version": ""}).status_code == 400
     assert portal.post("/api/request", json={"source": "../..", "version": "1"}).status_code == 400
+
+
+def test_presenter_window_drives_everything(system):
+    """The one-window page: ceremony, approvals via the proxy, then a new ceremony
+    clears bundles signed by the old key, and reset goes back to no keys."""
+    portal, _ = system
+    assert b"Threshold release signing" in portal.get("/").data
+    assert portal.post("/api/demo/ceremony").get_json()["ok"]
+    st = wait(lambda: (s := portal.get("/api/state").get_json()) and all(m["has_key"] for m in s["maintainers"].values()) and s)
+    assert len({m["key"]["group_public_key"] for m in st["maintainers"].values()}) == 1
+
+    assert portal.post("/api/request", json={"source": "myapp", "version": "1.0"}).get_json()["ok"]
+    wait(lambda: portal.get("/api/m/1/state").get_json()["request"])
+    assert portal.post("/api/m/1/approve").status_code == 200
+    assert portal.post("/api/m/3/approve").status_code == 200
+    assert result(portal)["ok"]
+    wait(lambda: portal.get("/api/state").get_json()["mirror"])
+    assert "Hello" in portal.get("/api/m/1/file?path=lib/greeting.py").get_json()["content"]
+
+    # only whitelisted maintainer actions are proxied
+    assert portal.post("/api/m/1/reset").status_code == 404
+    assert portal.get("/api/m/9/state").status_code == 404
+
+    assert portal.post("/api/demo/ceremony").get_json()["ok"]
+    st = portal.get("/api/state").get_json()
+    assert st["mirror"] == [] and st["sign"]["session"] is None
+
+    assert portal.post("/api/demo/reset").get_json()["ok"]
+    st = portal.get("/api/state").get_json()
+    assert not any(m["has_key"] for m in st["maintainers"].values())
