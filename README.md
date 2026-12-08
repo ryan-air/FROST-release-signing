@@ -67,15 +67,14 @@ One command starts five separate processes and opens **one presenter window** (h
 | release console + presenter window | 8500 | nothing secret: requests signatures, publishes and verifies downloads |
 | maintainer 1 / 2 / 3 | 8501–8503 | exactly one key file each, `workspace/keys/maintainerN/share.json` |
 
-The presenter window shows the three maintainers as cards on the right (each backed by its own process and key file) and walks through seven steps (keys **1–7** or **← →**):
+The presenter window shows the three maintainers as cards on the right (each backed by its own process and key file) and walks through six steps (keys **1–6** or **← →**):
 
-1. **Key ceremony.** Pedersen DKG with proofs of knowledge; shares travel encrypted to each recipient. Three different shares, one group key, no full private key anywhere.
-2. **Sign a release.** Request signatures on `myapp 1.0`; read any file; click *Approve & sign* on two maintainer cards. One approval is not enough.
-3. **Verify download.** Recompute the Merkle root and check the signature with stock OpenSSL.
-4. **Hacked mirror.** Change one word on the download mirror; verification names the file. *Restore* puts it back.
-5. **Corrupt maintainer.** Infect maintainer 3; it sends a garbage signature share. The coordinator names it and publishes nothing.
+1. **Why not one key?** Sign two releases with one key and a reused nonce, then recover the key from the two public signatures.
+2. **Key ceremony.** Pedersen DKG with proofs of knowledge; shares travel encrypted to each recipient. Three different shares, one group key, no full private key anywhere. Below it, the rogue-key attack: a naive ceremony is taken over, the proof of knowledge stops it.
+3. **Sign a release.** Request signatures on `myapp 1.0`; read any file; click *Approve & sign* on two maintainer cards. One approval is not enough. A live table shows the public protocol values: commitments D<sub>i</sub>, E<sub>i</sub>, binding factors ρ<sub>i</sub>, Lagrange coefficients λ<sub>i</sub>, shares z<sub>i</sub>, and the final check z·G = R + c·Y.
+4. **Download & tamper.** Recompute the Merkle root and check the signature with stock OpenSSL; then change one word on the mirror (`lib/greeting.py`, "Hello" → "Hacked") and verification names the file. *Restore* puts it back.
+5. **Corrupt maintainer.** One click infects maintainer 3 and requests `myapp 1.1`; it sends a garbage signature share. The coordinator names it and publishes nothing.
 6. **Stolen laptop.** Copy a real key file off disk and sign malware with it: rejected.
-7. **Why not one key?** Recover a single signer's key from a reused nonce; break a naive key ceremony with a rogue key, and watch the proof of knowledge stop it.
 
 **R** (or *Reset*) deletes keys and bundles and starts over. `--fresh` wipes `workspace/` at launch, `--no-browser` skips opening the window, and `FROST_PORT_OFFSET=1000` shifts every port if 8400/8500 are taken. Each maintainer also has its own page at its port, and the multi-tab release console is at `/console`.
 

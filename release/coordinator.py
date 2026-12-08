@@ -14,11 +14,41 @@ from flask import Flask, jsonify, request
 from frost.ed25519 import IDENTITY
 from frost.dealer import PublicKeyPackage
 from frost.shamir import public_share_from_commitments
-from frost.signing import InvalidSignatureShare, aggregate
+from frost.ciphersuite import serialize_element, serialize_scalar
+from frost.ed25519 import L, base_mul
+from frost.shamir import derive_interpolating_value
+from frost.signing import (
+    InvalidSignatureShare, aggregate, compute_binding_factors, compute_challenge,
+    compute_group_commitment, verify_signature_share,
+)
 from release.manifest import manifest_message
 from release.store import (
     commitment_from_json, pkg_from_json, pkg_to_json, round1_from_json, unsc,
 )
+
+
+def signing_trace(cms, msg: bytes, shares: dict[int, int], pkg: PublicKeyPackage) -> dict:
+    """Public values of one FROST signing run, for display. Nothing here is secret:
+    D_i, E_i and z_i are sent to the coordinator anyway; rho, lambda, R and c are
+    computable by anyone who sees them."""
+    Y = pkg.group_public_key
+    rho = compute_binding_factors(Y, cms, msg)
+    R = compute_group_commitment(cms, rho)
+    c = compute_challenge(R, Y, msg)
+    ids = sorted(x.identifier for x in cms)
+    hx = lambda p: serialize_element(p).hex()
+    sx = lambda k: serialize_scalar(k).hex()
+    signers = []
+    for x in sorted(cms, key=lambda x: x.identifier):
+        i = x.identifier
+        signers.append({
+            "id": i, "D": hx(x.hiding), "E": hx(x.binding), "rho": sx(rho[i]),
+            "lambda": sx(derive_interpolating_value(ids, i)), "z": sx(shares[i]),
+            "share_ok": verify_signature_share(i, pkg.public_shares[i], shares[i], cms, pkg, msg),
+        })
+    z = sum(shares.values()) % L
+    return {"signers": signers, "R": hx(R), "c": sx(c), "z": sx(z), "Y": hx(Y),
+            "equation_ok": base_mul(z) == R + Y * c}
 
 
 def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) -> Flask:
@@ -199,11 +229,12 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
                 cms = [commitment_from_json(c) for c in S["commits"].values()]
                 msg = bytes.fromhex(S["session"]["msg"])
                 shares = {i: unsc(z) for i, z in S["shares"].items()}
+                trace = signing_trace(cms, msg, shares, S["group"])
                 try:
                     sig = aggregate(cms, msg, shares, S["group"])
-                    S["result"] = {"ok": True, "signature": sig.hex(), "signers": sorted(shares)}
+                    S["result"] = {"ok": True, "signature": sig.hex(), "signers": sorted(shares), "trace": trace}
                 except InvalidSignatureShare as e:
-                    S["result"] = {"ok": False, "culprit": e.identifier, "error": str(e)}
+                    S["result"] = {"ok": False, "culprit": e.identifier, "error": str(e), "trace": trace}
         return jsonify({"ok": True})
 
     @app.post("/sign/reset")
@@ -228,6 +259,8 @@ def create_app(threshold: int, n: int, group: PublicKeyPackage | None = None) ->
             "threshold": threshold, "n": n,
             "session": S["session"],
             "approved": sorted(S["commits"]),
+            # round-1 commitments are public: (D_i, E_i) per approving signer
+            "commitments": {str(i): {"D": c["D"], "E": c["E"]} for i, c in sorted(S["commits"].items())},
             "shares": sorted(S["shares"]),
             "declined": sorted(S["declined"]),
             "result": S["result"],

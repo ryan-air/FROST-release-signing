@@ -76,15 +76,19 @@ def test_sign_publish_verify_tamper(system):
     ms[3].post("/api/approve")
     res = result(portal)
     assert res["ok"] and res["signers"] == [1, 3]
+    tr = res["trace"]  # public FROST values shown on the presenter page
+    assert [x["id"] for x in tr["signers"]] == [1, 3] and all(x["share_ok"] for x in tr["signers"])
+    assert tr["equation_ok"] and res["signature"] == tr["R"] + tr["z"]
 
     st = wait(lambda: (s := portal.get("/api/state").get_json())["mirror"] and s)
     assert st["mirror"] == ["myapp-1.0"]
     v = portal.post("/api/verify", json={"release": "myapp-1.0"}).get_json()
     assert v["ok"] and v["signature_ok"] and v["files_ok"]
 
-    portal.post("/api/tamper", json={"release": "myapp-1.0"})
+    t = portal.post("/api/tamper", json={"release": "myapp-1.0"}).get_json()
+    assert t["path"] == "lib/greeting.py" and "Hacked" in t["change"]
     v = portal.post("/api/verify", json={"release": "myapp-1.0"}).get_json()
-    assert not v["ok"] and v["changed"] == ["bin/myapp.py"]
+    assert not v["ok"] and v["changed"] == ["lib/greeting.py"] and v["signature_ok"]
 
     portal.post("/api/restore", json={"release": "myapp-1.0"})
     assert portal.post("/api/verify", json={"release": "myapp-1.0"}).get_json()["ok"]
@@ -99,6 +103,7 @@ def test_compromised_maintainer_is_named(system):
     ms[3].post("/api/approve")
     res = result(portal)
     assert not res["ok"] and res["culprit"] == 3
+    assert {x["id"]: x["share_ok"] for x in res["trace"]["signers"]} == {1: True, 3: False}
     assert portal.get("/api/state").get_json()["mirror"] == []
 
 

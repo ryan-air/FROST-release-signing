@@ -154,12 +154,18 @@ def create_portal_app(coordinator: str, maintainers: dict[int, str]) -> Flask:
     def tamper():
         d = request.get_json(silent=True) or {}
         b = bundle(d.get("release", ""))
-        files = sorted(p for p in (b / "files").rglob("*") if p.is_file() and p.suffix == ".py") or \
-            sorted(p for p in (b / "files").rglob("*") if p.is_file())
-        target = files[0]
+        files = sorted(p for p in (b / "files").rglob("*") if p.is_file())
+        # Prefer a one-word change the audience can read; otherwise append a line.
+        target = next((p for p in files if "Hello" in p.read_text(errors="ignore")), files[0])
         text = target.read_text()
-        target.write_text(text.replace("Hello", "Hacked", 1) if "Hello" in text else text + "\n# injected\n")
-        return jsonify({"ok": True, "file": common.rel(target)})
+        if "Hello" in text:
+            target.write_text(text.replace("Hello", "Hacked", 1))
+            change = '"Hello" → "Hacked"'
+        else:
+            target.write_text(text + "\n# injected\n")
+            change = "appended one line"
+        name = target.relative_to(b / "files").as_posix()
+        return jsonify({"ok": True, "file": common.rel(target), "path": name, "change": change})
 
     @app.post("/api/restore")
     def restore():
